@@ -9,6 +9,7 @@ import (
 	"net/http"
 
 	"github.com/quic-go/quic-go/http3"
+	gohttp3 "github.com/ransan01/gohttp3.io"
 )
 
 func main() {
@@ -26,10 +27,10 @@ func main() {
 	}
 
 	// Test different methods
-	sendRequest(client, "GET", "https://localhost:4433/get", nil)
-	sendRequest(client, "POST", "https://localhost:4433/post", []byte("Hello from POST"))
-	sendRequest(client, "PUT", "https://localhost:4433/put", nil)
-	sendRequest(client, "DELETE", "https://localhost:4433/delete", nil)
+	sendRequest(client, "GET", fmt.Sprintf("https://localhost:%d/get", gohttp3.PORT), nil)
+	sendRequest(client, "POST", fmt.Sprintf("https://localhost:%d/post", gohttp3.PORT), []byte("Hello from POST"))
+	sendRequest(client, "PUT", fmt.Sprintf("https://localhost:%d/put", gohttp3.PORT), nil)
+	sendRequest(client, "DELETE", fmt.Sprintf("https://localhost:%d/delete", gohttp3.PORT), nil)
 }
 
 func sendRequest(client *http.Client, method, url string, body []byte) {

@@ -1,14 +1,16 @@
 # HTTP/3 Go Implementation Example
 
-A demonstration of HTTP/3 client-server communication using the [quic-go](https://github.com/quic-go/quic-go) library. This project showcases how to build an HTTP/3 server with automatic TLS certificate generation and a corresponding HTTP/3 client in Go.
+A comprehensive demonstration of HTTP/3, HTTP/2, and HTTP/1.1 server with automatic protocol negotiation using the [quic-go](https://github.com/quic-go/quic-go) library. This project showcases how to build a multi-protocol HTTP server with automatic TLS certificate generation and a corresponding HTTP/3 client in Go.
 
 ## Features
 
-- ✨ **HTTP/3 Server** with support for GET, POST, PUT, and DELETE methods
-- 🔐 **Automatic TLS Certificate Generation** using OpenSSL
+- ✨ **Multi-Protocol Server** supporting HTTP/3, HTTP/2, and HTTP/1.1 simultaneously
+- 🔐 **Automatic TLS Certificate Generation** using OpenSSL with proper SAN extensions
 - 🧹 **Graceful Shutdown** with automatic cleanup of generated certificates
-- 🚀 **HTTP/3 Client** using QUIC transport
+- 🚀 **HTTP/3 Client** using QUIC transport for testing
 - 🔄 **Unique Certificate Names** using UUID to avoid conflicts
+- 📡 **Protocol Detection** - Server shows which protocol was used for each request
+- 🌐 **Alt-Svc Headers** for HTTP/3 advertisement to compatible clients
 
 ## Prerequisites
 
@@ -33,39 +35,47 @@ go mod download
 
 ```
 gohttp3.io/
-├── server/
-│   ├── main.go      # HTTP/3 server implementation
-│   └── handlers.go  # HTTP request handlers
-├── client/
+├── http3server/
+│   ├── main.go      # Multi-protocol HTTP server implementation
+│   └── handlers.go  # HTTP request handlers with protocol detection
+├── http3client/
 │   └── main.go      # HTTP/3 client implementation
+├── common.go        # Shared constants (PORT configuration)
 ├── go.mod           # Go module file
+├── go.sum           # Dependency lock file
 └── README.md        # This file
 ```
+
+## Configuration
+
+The server runs on port **8443** by default (configured in `common.go`).
 
 ## Usage
 
 ### Running the Server
 
-The server automatically generates self-signed TLS certificates if they don't exist and cleans them up on shutdown.
+The server automatically generates self-signed TLS certificates with proper Subject Alternative Names (SAN) for localhost and 127.0.0.1.
 
 ```bash
-cd server
+cd http3server
 go run main.go handlers.go
 ```
 
 The server will:
 - Generate unique TLS certificates (e.g., `cert-abc123.pem` and `key-abc123.pem`)
-- Listen on `https://localhost:4433`
-- Handle HTTP/3 requests for `/get`, `/post`, `/put`, and `/delete` endpoints
+- Listen on `https://localhost:8443`
+- Support HTTP/3, HTTP/2, and HTTP/1.1 simultaneously
+- Handle `/get`, `/post`, `/put`, and `/delete` endpoints
+- Show which protocol was used for each request
 - Support graceful shutdown with `Ctrl+C`
 - Automatically delete generated certificates on shutdown
 
-### Running the Client
+### Running the HTTP/3 Client
 
 In a separate terminal, run the client to test HTTP/3 communication:
 
 ```bash
-cd client
+cd http3client
 go run main.go
 ```
 
@@ -74,12 +84,41 @@ The client will:
 - Send test requests using GET, POST, PUT, and DELETE methods
 - Display the server responses
 
+## Testing with Different Tools
+
+### Testing HTTP/3 (Recommended - Use the provided client)
+```bash
+cd http3client
+go run main.go
+```
+
+### Testing with curl (HTTP/2 or HTTP/1.1 fallback)
+```bash
+# Using curl.exe on Windows (if available)
+curl.exe https://localhost:8443/get --insecure
+
+# The server will use HTTP/2 or HTTP/1.1 (not HTTP/3)
+```
+
+### Testing with PowerShell (HTTP/1.1)
+```powershell
+# PowerShell 7+
+Invoke-WebRequest -Uri "https://localhost:8443/get" -SkipCertificateCheck
+
+# Older PowerShell versions
+[System.Net.ServicePointManager]::ServerCertificateValidationCallback = {$true}
+Invoke-WebRequest -Uri "https://localhost:8443/get"
+```
+
+### Testing with a Web Browser
+Simply navigate to `https://localhost:8443/get` in your browser. Most modern browsers will use HTTP/2 (not HTTP/3 unless specifically configured).
+
 ## Code Examples
 
-### Server Implementation
+### Multi-Protocol Server Setup
 
 ```go
-// Main server setup with automatic certificate generation
+// The server supports all three protocols with a single function call!
 func main() {
     mux := http.NewServeMux()
     
@@ -89,35 +128,18 @@ func main() {
     mux.HandleFunc("/put", putHandler)
     mux.HandleFunc("/delete", deleteHandler)
     
-    // Generate certificates with unique names
+    // Generate certificates with proper SAN
     certFile, keyFile, err := generateCertificates()
     if err != nil {
         log.Fatalf("Failed to generate certificates: %v", err)
     }
     
-    // Create HTTP/3 server
-    server := http3.Server{
-        Addr:    ":4433",
-        Handler: mux,
-    }
-    
-    // Setup graceful shutdown
-    sigChan := make(chan os.Signal, 1)
-    signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
-    
-    // Start server
-    go func() {
-        server.ListenAndServeTLS(certFile, keyFile)
-    }()
-    
-    // Wait for shutdown signal
-    <-sigChan
-    server.Shutdown(context.Background())
-    cleanupCertificates(certFile, keyFile)
+    // This single function handles HTTP/3, HTTP/2, and HTTP/1.1!
+    err = http3.ListenAndServeTLS(":8443", certFile, keyFile, mux)
 }
 ```
 
-### Client Implementation
+### HTTP/3 Client Implementation
 
 ```go
 func main() {
@@ -135,14 +157,12 @@ func main() {
     }
     
     // Send test requests
-    sendRequest(client, "GET", "https://localhost:4433/get", nil)
-    sendRequest(client, "POST", "https://localhost:4433/post", []byte("Hello HTTP/3"))
+    sendRequest(client, "GET", "https://localhost:8443/get", nil)
+    sendRequest(client, "POST", "https://localhost:8443/post", []byte("Hello HTTP/3"))
 }
 ```
 
-### Certificate Generation
-
-The server uses OpenSSL to generate self-signed certificates with unique filenames:
+### Certificate Generation with SAN
 
 ```go
 func generateCertificates() (string, string, error) {
@@ -158,24 +178,36 @@ func generateCertificates() (string, string, error) {
         "-out", certFile,
         "-days", "365",
         "-subj", "/CN=localhost",
+        "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1",
     )
     
-    if err := cmd.Run(); err != nil {
-        return "", "", err
-    }
+    return certFile, keyFile, cmd.Run()
+}
+```
+
+### Protocol Detection in Handlers
+
+```go
+func getHandler(w http.ResponseWriter, r *http.Request) {
+    // Advertise HTTP/3 support
+    w.Header().Set("Alt-Svc", fmt.Sprintf(`h3=":%d"; ma=86400`, PORT))
     
-    return certFile, keyFile, nil
+    // Show which protocol was used
+    w.Header().Set("X-Protocol-Used", r.Proto)
+    
+    fmt.Printf("GET request received via %s from %s\n", r.Proto, r.RemoteAddr)
+    fmt.Fprintf(w, "Received GET request via %s\n", r.Proto)
 }
 ```
 
 ## API Endpoints
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| GET    | `/get`   | Returns a simple GET response |
-| POST   | `/post`  | Accepts and echoes POST body |
-| PUT    | `/put`   | Returns a simple PUT response |
-| DELETE | `/delete`| Returns a simple DELETE response |
+| Method | Endpoint  | Description |
+|--------|-----------|-------------|
+| GET    | `/get`    | Returns request details and protocol used |
+| POST   | `/post`   | Accepts and echoes POST body with protocol info |
+| PUT    | `/put`    | Returns PUT confirmation with protocol info |
+| DELETE | `/delete` | Returns DELETE confirmation with protocol info |
 
 ## Example Output
 
@@ -183,79 +215,105 @@ func generateCertificates() (string, string, error) {
 ```
 Generating self-signed certificates...
 Certificates generated successfully
-HTTP/3 server listening on https://localhost:4433
+Starting server with HTTP/1.1, HTTP/2, and HTTP/3 support on port 8443
+Visit: https://localhost:8443/get
+GET request received via HTTP/3.0 from [::1]:54321
+POST request received via HTTP/3.0 from [::1]:54322
+PUT request received via HTTP/3.0 from [::1]:54323
+DELETE request received via HTTP/3.0 from [::1]:54324
 
 ^C
-Received interrupt signal, shutting down gracefully...
+Received interrupt signal, shutting down...
 Cleaning up generated certificates...
-Deleted cert-abc123.pem
-Deleted key-abc123.pem
 Certificate cleanup completed
 ```
 
 ### Client Output
 ```
-GET Response: Received GET request
-POST Response: Received POST with body: Hello HTTP/3
-PUT Response: Received PUT request
-DELETE Response: Received DELETE request
+GET Response: Received GET request via HTTP/3.0
+POST Response: Received POST via HTTP/3.0 with body: Hello from POST
+PUT Response: Received PUT request via HTTP/3.0
+DELETE Response: Received DELETE request via HTTP/3.0
 ```
 
-## Features in Detail
+## Protocol Support Details
 
-### HTTP/3 Protocol
+### HTTP/3
 - Uses QUIC as the transport protocol
-- Provides improved performance over HTTP/2
-- Reduces connection establishment time
-- Better handles packet loss
+- Provides improved performance and reduced latency
+- Better handles packet loss and connection migration
+- Requires specialized clients (like the provided http3client)
 
-### Graceful Shutdown
-- Listens for interrupt signals (Ctrl+C)
-- Properly closes active connections
-- Cleans up generated resources
+### HTTP/2
+- Multiplexed streams over a single TCP connection
+- Server push capability (though not implemented in this example)
+- Binary protocol with header compression
+- Supported by most modern browsers and tools
 
-### Security
-- Automatic TLS certificate generation
-- Support for custom TLS configurations
-- Secure by default with HTTPS
+### HTTP/1.1
+- Traditional HTTP protocol
+- Universal compatibility
+- Fallback for older clients
+
+## Building Executables
+
+### Build Server
+```bash
+cd http3server
+go build -o http3server.exe .  # Windows
+go build -o http3server .       # Linux/macOS
+```
+
+### Build Client
+```bash
+cd http3client
+go build -o http3client.exe .  # Windows
+go build -o http3client .       # Linux/macOS
+```
+
+## Troubleshooting
+
+### Port 8443 Already in Use
+```bash
+# Windows - Find process using port 8443
+netstat -ano | findstr :8443
+
+# Linux/macOS
+lsof -i :8443
+```
+
+### Certificate Issues
+- Ensure OpenSSL is installed and in PATH
+- Check write permissions in the current directory
+- Verify no antivirus is blocking certificate generation
+
+### Connection Refused
+- Ensure the server is running before starting the client
+- Check firewall settings for port 8443
+- Verify the server started successfully without errors
+
+### Protocol Version Issues
+- Standard curl doesn't support HTTP/3 - use the provided client
+- Browsers typically use HTTP/2, not HTTP/3 by default
+- Check server logs to see which protocol is being used
 
 ## Dependencies
 
 - [quic-go](https://github.com/quic-go/quic-go) - QUIC and HTTP/3 implementation in Go
 - [shortuuid](https://github.com/lithammer/shortuuid) - Short UUID generation for unique filenames
 
-## Building
+## Performance Tips
 
-### Build Server
-```bash
-cd server
-go build -o server.exe main.go handlers.go  # Windows
-go build -o server main.go handlers.go       # Linux/macOS
-```
+1. **HTTP/3 Benefits**: Best for high-latency or unreliable networks
+2. **HTTP/2 Benefits**: Good for multiplexing many requests
+3. **Connection Reuse**: The client can be modified to reuse connections for better performance
 
-### Build Client
-```bash
-cd client
-go build -o client.exe main.go  # Windows
-go build -o client main.go       # Linux/macOS
-```
+## Security Notes
 
-## Troubleshooting
-
-### Certificate Issues
-- Ensure OpenSSL is installed and available in PATH
-- Check file permissions for certificate generation
-- Verify no conflicting certificates exist
-
-### Connection Issues
-- Ensure the server is running before starting the client
-- Check firewall settings for port 4433
-- Verify no other service is using port 4433
-
-### Build Issues
-- Ensure Go version 1.20 or higher is installed
-- Run `go mod tidy` to resolve dependency issues
-- Check for any conflicting module versions
+- The example uses self-signed certificates (development only)
+- For production, use proper certificates from a CA
+- The `InsecureSkipVerify` flag should never be used in production
+- Consider implementing rate limiting and authentication
 
 ## Contributing
 
@@ -274,5 +332,7 @@ This project is provided as an example for educational purposes.
 
 - [HTTP/3 RFC 9114](https://www.rfc-editor.org/rfc/rfc9114.html)
 - [QUIC RFC 9000](https://www.rfc-editor.org/rfc/rfc9000.html)
+- [HTTP/2 RFC 7540](https://www.rfc-editor.org/rfc/rfc7540.html)
 - [quic-go Documentation](https://github.com/quic-go/quic-go/wiki)
 - [HTTP/3 Explained](https://http3-explained.haxx.se/)
+- [Alt-Svc Header Specification](https://www.rfc-editor.org/rfc/rfc7838.html)
